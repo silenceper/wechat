@@ -1,6 +1,7 @@
 package miniprogram
 
 import (
+	"github.com/silenceper/wechat/v2/cache"
 	"github.com/silenceper/wechat/v2/credential"
 	"github.com/silenceper/wechat/v2/internal/openapi"
 	"github.com/silenceper/wechat/v2/miniprogram/analysis"
@@ -42,10 +43,15 @@ type MiniProgram struct {
 func NewMiniProgram(cfg *config.Config) *MiniProgram {
 	var defaultAkHandle credential.AccessTokenContextHandle
 	const cacheKeyPrefix = credential.CacheKeyMiniProgramPrefix
+	// 调用方未配置 Cache 时提供默认内存缓存，不写回调用方传入的 cfg。
+	defaultCache := cfg.Cache
+	if defaultCache == nil {
+		defaultCache = cache.NewMemory()
+	}
 	if cfg.UseStableAK {
-		defaultAkHandle = credential.NewStableAccessToken(cfg.AppID, cfg.AppSecret, cacheKeyPrefix, cfg.Cache)
+		defaultAkHandle = credential.NewStableAccessToken(cfg.AppID, cfg.AppSecret, cacheKeyPrefix, defaultCache)
 	} else {
-		defaultAkHandle = credential.NewDefaultAccessToken(cfg.AppID, cfg.AppSecret, cacheKeyPrefix, cfg.Cache)
+		defaultAkHandle = credential.NewDefaultAccessToken(cfg.AppID, cfg.AppSecret, cacheKeyPrefix, defaultCache)
 	}
 	ctx := &context.Context{
 		Config:                   cfg,

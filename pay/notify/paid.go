@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"reflect"
 	"sort"
@@ -66,6 +67,11 @@ type PaidResp struct {
 
 // PaidVerifySign 支付成功结果验签
 func (notify *Notify) PaidVerifySign(notifyRes PaidResult) bool {
+	// 畸形或被构造的回调 XML 可能缺少 sign 字段，避免解引用 nil。
+	if notifyRes.Sign == nil || *notifyRes.Sign == "" {
+		return false
+	}
+
 	// STEP1, 转换 struct 为 map，并对 map keys 做排序
 	resMap := structs.Map(notifyRes)
 
@@ -96,7 +102,8 @@ func (notify *Notify) PaidVerifySign(notifyRes PaidResult) bool {
 	if err != nil {
 		return false
 	}
-	if sign != *notifyRes.Sign {
+	// 使用常量时间比较，避免通过比较耗时推断签名内容。
+	if subtle.ConstantTimeCompare([]byte(sign), []byte(*notifyRes.Sign)) != 1 {
 		return false
 	}
 	return true

@@ -59,3 +59,25 @@ func TestSetAccessTokenContextHandle(t *testing.T) {
 		t.Fatalf("bad token: %s", token)
 	}
 }
+
+// TestNewAISpeech_NilCacheDoesNotPanic 覆盖 aispeech/dialog/token.go:28 的同类 panic：
+// 顶层构造器未设置 Cache 时，不应把 nil 传给 dialog.NewAccessToken 而 panic。
+func TestNewAISpeech_NilCacheDoesNotPanic(t *testing.T) {
+	cfg := &config.Config{AppID: "test-appid", Account: "test-account"}
+
+	ai := NewAISpeech(cfg)
+
+	ctx := ai.GetContext()
+	if ctx == nil {
+		t.Fatal("GetContext() returned nil")
+	}
+	if ctx.AccessTokenContextHandle == nil {
+		t.Fatal("AccessTokenContextHandle is nil")
+	}
+	if ctx.Config != cfg {
+		t.Fatal("context should keep the original config")
+	}
+	if cfg.Cache != nil {
+		t.Fatal("NewAISpeech must not write back to cfg.Cache")
+	}
+}
