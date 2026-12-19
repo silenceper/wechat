@@ -187,10 +187,77 @@ func (srv *Server) getEncryptBody() (*message.EncryptedXMLMsg, error) {
 	return encryptedXMLMsg, nil
 }
 
+// sanitizeXMLMsgBytes 对微信回调 XML 做最小化清洗，解决用户发送特殊内容时解析失败的问题：
+//  1. 剔除 XML 1.0 不允许的控制字符（如 0x02），否则 encoding/xml 报 illegal character code；
+//  2. 处理 Content 中未转义的嵌套 <![CDATA[...]]>：内层 ]]> 会让外层 CDATA 提前闭合，
+//     导致 "element <Content> closed by </status>"。将其改写为 ]]]]><![CDATA[>，
+//     该写法在 CDATA 中合法，且解析后仍还原为原始的 ]]> 文本。
+//
+// 注意：只做字节级清洗，不改变消息结构与公共 API。
+func sanitizeXMLMsgBytes(raw []byte) []byte {
+	return escapeNestedCDATAEnd(stripInvalidXMLBytes(raw))
+}
+
+// stripInvalidXMLBytes 剔除 XML 1.0 非法字符：0x00-0x08、0x0B、0x0C、0x0E-0x1F
+// 以及非字符 0xFFFE/0xFFFF；保留 \t、\n、\r 和所有合法 UTF-8 字节。
+func stripInvalidXMLBytes(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' {
+			continue
+		}
+		// 0xFFFE / 0xFFFF 的 UTF-8 编码为 EF BF BE / EF BF BF
+		if b == 0xEF && i+2 < len(raw) && raw[i+1] == 0xBF && (raw[i+2] == 0xBE || raw[i+2] == 0xBF) {
+			i += 2
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// escapeNestedCDATAEnd 把 CDATA 段内“多余的” ]]> 安全化。
+// 用深度跟踪 <![CDATA[ / ]]> 配对：只有最外层的 ]]> 是真正的结束标记，
+// 内层的 ]]> 属于用户内容，需改写以免提前闭合外层 CDATA。
+func escapeNestedCDATAEnd(raw []byte) []byte {
+	const cdataStart = "<![CDATA["
+	const cdataEnd = "]]>"
+
+	out := make([]byte, 0, len(raw))
+	depth := 0
+	for i := 0; i < len(raw); {
+		rest := raw[i:]
+		if strings.HasPrefix(string(rest), cdataStart) {
+			depth++
+			out = append(out, rest[:len(cdataStart)]...)
+			i += len(cdataStart)
+			continue
+		}
+		if depth > 0 && strings.HasPrefix(string(rest), cdataEnd) {
+			depth--
+			if depth > 0 {
+				// 内层 CDATA 的结束符：改写后解析仍还原为 ]]>
+				out = append(out, []byte("]]]]><![CDATA[>")...)
+			} else {
+				// 外层 CDATA 的真正结束符，原样保留
+				out = append(out, rest[:len(cdataEnd)]...)
+			}
+			i += len(cdataEnd)
+			continue
+		}
+		out = append(out, raw[i])
+		i++
+	}
+	return out
+}
+
 func (srv *Server) parseRequestMessage(rawXMLMsgBytes []byte) (msg *message.MixMessage, err error) {
 	msg = &message.MixMessage{}
 	if !srv.isJSONContent {
-		err = xml.Unmarshal(rawXMLMsgBytes, msg)
+		// 用户可能发送含非法控制字符或未转义嵌套 XML 的内容，
+		// 直接 Unmarshal 会报错，这里做最小化清洗后再解析。
+		err = xml.Unmarshal(sanitizeXMLMsgBytes(rawXMLMsgBytes), msg)
 		return
 	}
 	// parse json
