@@ -6,6 +6,7 @@ import (
 	"github.com/silenceper/wechat/v2/aispeech/config"
 	"github.com/silenceper/wechat/v2/aispeech/context"
 	"github.com/silenceper/wechat/v2/aispeech/dialog"
+	"github.com/silenceper/wechat/v2/cache"
 	"github.com/silenceper/wechat/v2/credential"
 )
 
@@ -17,9 +18,17 @@ type AISpeech struct {
 
 // NewAISpeech 实例化智能对话 API.
 func NewAISpeech(cfg *config.Config) *AISpeech {
+	// dialog.NewAccessToken 直接读取 cfg.Cache。调用方未配置时，用局部副本
+	// 提供默认内存缓存，不写回调用方传入的 cfg。
+	tokenCfg := cfg
+	if tokenCfg.Cache == nil {
+		copied := *cfg
+		copied.Cache = cache.NewMemory()
+		tokenCfg = &copied
+	}
 	ctx := &context.Context{
 		Config:                   cfg,
-		AccessTokenContextHandle: dialog.NewAccessToken(cfg),
+		AccessTokenContextHandle: dialog.NewAccessToken(tokenCfg),
 	}
 	return &AISpeech{ctx: ctx}
 }
